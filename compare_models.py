@@ -1,14 +1,15 @@
 """Compare logistic regression with the MLP saved by nn_explain.py.
 
-Run with python compare_models.py. Figures go to figures/model_comparison/
-and the values behind them to results/model_comparison_importance.csv.
+Run with python compare_models.py. Figures in figures/model_comparison/ compare
+mean absolute logit gradients and the response to attractiveness (ICE and PDP).
+Gradient values are saved to results/model_comparison_importance.csv.
 """
 
 from functools import partial
 
 from logistic_reg import (
-    ROOT, RESULTS, TARGETS, TARGET_NAMES, fit_logistic, importance_table, load_data,
-    logistic_probabilities, metrics_table, probability_shap, save_figure,
+    ROOT, RESULTS, SEED, TARGETS, TARGET_NAMES, fit_logistic, gradient_importance_table, load_data,
+    logistic_probabilities, metrics_table, save_figure,
 )
 
 import matplotlib.pyplot as plt
@@ -69,11 +70,11 @@ def mlp_mean_gradients(model, inputs):
     ])
 
 
-def plot_comparison(importance, column, title, filename):
+def plot_comparison(importance):
     figure, axes = plt.subplots(1, 2, figsize=(12, 6), sharex=True, layout="constrained")
     for axis, target in zip(axes, TARGETS):
         values = importance.loc[importance.output == target].pivot(
-            index="feature", columns="model", values=column,
+            index="feature", columns="model", values="gradient_share",
         )[list(MODEL_NAMES)]
         values = values.loc[values.mean(axis=1).sort_values().index]
         rho = spearmanr(values[MODEL_NAMES[0]], values[MODEL_NAMES[1]]).statistic
@@ -84,8 +85,42 @@ def plot_comparison(importance, column, title, filename):
             ylabel="",
         )
     axes[0].legend(loc="lower right")
-    figure.suptitle(title)
-    save_figure(FIG / filename, figure)
+    figure.suptitle("Global importance · mean absolute logit gradient")
+    save_figure(FIG / "gradient_importance_comparison.png", figure)
+
+
+def plot_attractiveness_ice(data, predictors):
+    scores = np.arange(1, 11)
+    n_dates = len(data.Xva)
+    examples = np.random.default_rng(SEED).choice(n_dates, size=min(16, n_dates), replace=False)
+    panels = (("w_attr", "She rates him"), ("m_attr", "He rates her"))
+    figure, axes = plt.subplots(1, 2, figsize=(11, 4.6), sharey=True, layout="constrained")
+
+    for target, (axis, (feature, title)) in enumerate(zip(axes, panels)):
+        column = data.features.index(feature)
+        inputs = np.repeat(data.Xva[None, :, :], len(scores), axis=0)
+        standardized = (scores - data.scaler.mean_[column]) / data.scaler.scale_[column]
+        inputs[:, :, column] = standardized[:, None]
+        flat_inputs = inputs.reshape(-1, len(data.features))
+
+        probabilities_by_model = [
+            predict(flat_inputs)[:, target].reshape(len(scores), n_dates) for predict in predictors
+        ]
+        for probabilities, color in zip(probabilities_by_model, COLORS):
+            axis.plot(scores, probabilities[:, examples] * 100, color=color, alpha=0.17, linewidth=0.9)
+        for name, probabilities, color, style in zip(MODEL_NAMES, probabilities_by_model, COLORS, ("-", "--")):
+            axis.plot(scores, probabilities.mean(axis=1) * 100, color=color,
+                      linestyle=style, linewidth=2.6, label=name)
+
+        axis.set(title=f"{title} · {feature}", xlabel="Attractiveness rating", xticks=scores, ylim=(0, 100))
+        axis.grid(alpha=0.22)
+
+    axes[0].set_ylabel("Predicted probability of saying yes (%)")
+    axes[0].legend(loc="upper left", title="Thick lines: PDP", frameon=False)
+    figure.suptitle("Attractiveness and willingness to have a second date")
+    figure.supxlabel(f"Thin lines: {len(examples)} individual validation dates (ICE). "
+                     f"PDP averages over all {n_dates} validation dates.", fontsize=10)
+    save_figure(FIG / "ice_attractiveness_comparison.png", figure)
 
 
 def main():
@@ -102,12 +137,10 @@ def main():
         mlp_mean_gradients(mlp, data.Xte),
     )
 
-    tables = []
-    for name, predict, gradient in zip(MODEL_NAMES, predictors, gradients):
-        print(f"Calculating probability SHAP for {name}", flush=True)
-        explanations = probability_shap(predict, data)
-        tables.append(importance_table(explanations, gradient, data.features).assign(model=name))
-    importance = pd.concat(tables, ignore_index=True)
+    importance = pd.concat([
+        gradient_importance_table(gradient, data.features).assign(model=name)
+        for name, gradient in zip(MODEL_NAMES, gradients)
+    ], ignore_index=True)
 
     FIG.mkdir(parents=True, exist_ok=True)
     RESULTS.mkdir(exist_ok=True)
@@ -117,10 +150,8 @@ def main():
         for name, predict in zip(MODEL_NAMES, predictors)
     ], ignore_index=True)
     metrics.to_csv(RESULTS / "model_comparison_metrics.csv", index=False)
-    plot_comparison(importance, "shap_share", "Global importance · mean absolute probability SHAP",
-                    "shap_importance_comparison.png")
-    plot_comparison(importance, "gradient_share", "Global importance · mean absolute logit gradient",
-                    "gradient_importance_comparison.png")
+    plot_comparison(importance)
+    plot_attractiveness_ice(data, predictors)
     print(metrics.loc[metrics.split == "test"].round(3).to_string(index=False))
     print(f"Figures saved to {FIG}")
 

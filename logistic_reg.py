@@ -14,12 +14,10 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-import shap
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import accuracy_score, average_precision_score, log_loss, roc_auc_score
 from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import StandardScaler
-from threadpoolctl import threadpool_limits
 
 ROOT = Path(__file__).resolve().parent
 FIG = ROOT / "figures" / "logistic_reg"
@@ -39,7 +37,6 @@ class DatingData:
     Ytr: np.ndarray
     Yva: np.ndarray
     Yte: np.ndarray
-    Xte_raw: np.ndarray
 
 
 def load_data():
@@ -58,7 +55,7 @@ def load_data():
     inputs = scaler.transform(raw).astype(np.float32)
     return DatingData(
         features, scaler, inputs[train], inputs[validation], inputs[test],
-        labels[train], labels[validation], labels[test], raw[test],
+        labels[train], labels[validation], labels[test],
     )
 
 
@@ -73,34 +70,14 @@ def logistic_probabilities(models, inputs):
     return np.column_stack([model.predict_proba(inputs)[:, 1] for model in models])
 
 
-def probability_shap(predict, data):
-    """Explain both probabilities with the same permutation budget as the MLP."""
-    background = shap.sample(data.Xtr, 100, random_state=SEED)
-    with threadpool_limits(limits=1, user_api="blas"):
-        explainer = shap.Explainer(predict, background, algorithm="permutation", seed=SEED)
-        values = explainer(data.Xte, max_evals=500, silent=True)
-    return {
-        target: shap.Explanation(
-            values=values.values[:, :, index],
-            base_values=values.base_values[:, index],
-            data=data.Xte_raw,
-            feature_names=data.features,
-        )
-        for index, target in enumerate(TARGETS)
-    }
-
-
-def importance_table(explanations, mean_gradients, features):
+def gradient_importance_table(mean_gradients, features):
     tables = []
     for index, target in enumerate(TARGETS):
-        shap_values = np.abs(explanations[target].values).mean(axis=0)
         gradient = mean_gradients[index]
         tables.append(pd.DataFrame({
             "output": target,
             "feature": features,
-            "mean_abs_shap": shap_values,
             "mean_abs_gradient": gradient,
-            "shap_share": shap_values / shap_values.sum(),
             "gradient_share": gradient / gradient.sum(),
         }))
     return pd.concat(tables, ignore_index=True)
@@ -142,26 +119,6 @@ def plot_learning_curve(data):
     save_figure(FIG / "learning_curve.png", figure)
 
 
-def plot_shap(explanations, examples, labels):
-    for index, (target, explanation) in enumerate(explanations.items()):
-        count = len(explanation.feature_names)
-        title = TARGET_NAMES[target]
-        for kind, plot in (("beeswarm", shap.plots.beeswarm), ("bar", shap.plots.bar)):
-            plot(explanation, max_display=count, show=False)
-            plt.title(f"SHAP {kind} · {title}")
-            save_figure(FIG / f"shap_{kind}_{target}.png")
-
-        top = explanation.feature_names[np.abs(explanation.values).mean(axis=0).argmax()]
-        shap.plots.scatter(explanation[:, top], show=False)
-        plt.title(f"SHAP dependence · {top} · {title}")
-        save_figure(FIG / f"shap_dependence_{target}_{top}.png")
-
-        for name, row in examples.items():
-            shap.plots.waterfall(explanation[row], max_display=count, show=False)
-            plt.title(f"{name} · {title} · observed {int(labels[row, index])}")
-            save_figure(FIG / f"shap_waterfall_{name}_{target}.png")
-
-
 def plot_coefficients(coefficients, features):
     figure, axes = plt.subplots(1, 2, figsize=(11, 6), layout="constrained")
     for index, (axis, target) in enumerate(zip(axes, TARGETS)):
@@ -172,15 +129,7 @@ def plot_coefficients(coefficients, features):
     save_figure(FIG / "coefficients.png", figure)
 
 
-def plot_saliency(importance, mean_gradients, probabilities, examples, features):
-    figure, axes = plt.subplots(1, 2, figsize=(12, 6), layout="constrained")
-    for axis, target in zip(axes, TARGETS):
-        values = importance.loc[importance.output == target].set_index("feature")
-        values = values[["gradient_share", "shap_share"]].sort_values("shap_share")
-        values.rename(columns={"gradient_share": "Gradient", "shap_share": "SHAP"}).plot.barh(ax=axis)
-        axis.set(title=TARGET_NAMES[target], xlabel="Share of total importance", ylabel="")
-    save_figure(FIG / "saliency_vs_shap_global.png", figure)
-
+def plot_saliency(mean_gradients, probabilities, examples, features):
     # A logistic logit's absolute gradient is the same for every standardized row.
     for name, is_local in (("examples", True), ("test_set", False)):
         figure, axes = plt.subplots(1, 2, figsize=(12, 5), layout="constrained")
@@ -245,17 +194,14 @@ def main():
     probabilities = predict(data.Xte)
     examples = local_examples(data.Yte, probabilities)
 
-    print("Calculating probability SHAP for logistic regression", flush=True)
-    explanations = probability_shap(predict, data)
-    importance = importance_table(explanations, gradients, data.features)
+    importance = gradient_importance_table(gradients, data.features)
     importance.to_csv(RESULTS / "logistic_global_importance.csv", index=False)
     metrics = metrics_table(predict, data)
     metrics.to_csv(RESULTS / "logistic_metrics.csv", index=False)
 
     plot_coefficients(coefficients, data.features)
     plot_learning_curve(data)
-    plot_shap(explanations, examples, data.Yte)
-    plot_saliency(importance, gradients, probabilities, examples, data.features)
+    plot_saliency(gradients, probabilities, examples, data.features)
     print(metrics.round(3).to_string(index=False))
     print(f"Figures saved to {FIG}")
 
