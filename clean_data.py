@@ -1,26 +1,26 @@
 """
-Limpieza del Speed Dating dataset -> data/speed_dating_clean.csv
+Cleaning of the Speed Dating dataset -> data/speed_dating_clean.csv
 
-Cada cita aparece dos veces (A->B y B->A), así que nos quedamos solo con las
-filas de mujeres (gender == 0): cada fila es una cita vista desde ella.
+Every date appears twice (A->B and B->A), so we keep only the women's rows
+(gender == 0): each row is one date seen from her side.
 
-Features (todas las puntuaciones son 1-10, puestas durante la cita):
+Features (all ratings are 1-10, given during the date):
     w_attr, w_sinc, w_intel, w_fun, w_amb, w_shar
-        -> puntuación que ELLA le da a ÉL (atractivo, sinceridad, inteligencia,
-           diversión, ambición, intereses compartidos)
+        -> rating SHE gives HIM (attractive, sincere, intelligent, fun,
+           ambitious, shared interests)
     m_attr, m_sinc, m_intel, m_fun, m_amb, m_shar
-        -> puntuación que ÉL le da a ELLA
-    age_diff  -> edad de él - edad de ella (positivo = él es mayor)
-    samerace  -> 1 si son de la misma raza
-    int_corr  -> correlación entre sus intereses (hobbies) declarados
+        -> rating HE gives HER
+    age_diff  -> his age - her age (positive = he is older)
+    samerace  -> 1 if they are of the same race
+    int_corr  -> correlation between their declared interests (hobbies)
 
 Targets:
-    w_dec  -> ella dice que sí (dec)
-    m_dec  -> él dice que sí (dec_o)
-(match = w_dec * m_dec, se calcula cuando haga falta; no se guarda)
+    w_dec  -> she says yes (dec)
+    m_dec  -> he says yes (dec_o)
+(match = w_dec * m_dec, computed when needed; not stored)
 
-Se descartan `like` y `prob` (son casi la propia decisión) y los ids.
-Las filas con algún valor nulo se eliminan.
+`like` and `prob` are dropped (they are almost the decision itself), and so are the ids.
+Rows with any missing value are dropped.
 """
 from pathlib import Path
 
@@ -42,16 +42,16 @@ clean["int_corr"] = women["int_corr"]
 clean["w_dec"] = women["dec"]
 clean["m_dec"] = women["dec_o"]
 
-print(f"Filas de mujeres: {len(clean)}")
-print("Nulos por columna (%):")
+print(f"Women rows: {len(clean)}")
+print("Missing values per column (%):")
 print((clean.isna().mean() * 100).round(1).to_string())
 
 assert (women["match"] == women["dec"] * women["dec_o"]).all()
 clean = clean.dropna().reset_index(drop=True)
 
-print(f"\nFilas tras eliminar nulos: {len(clean)}")
-print(clean[["w_dec", "m_dec"]].mean().round(3).rename("tasa de 'sí'").to_string())
+print(f"\nRows after dropping missing values: {len(clean)}")
+print(clean[["w_dec", "m_dec"]].mean().round(3).rename("'yes' rate").to_string())
 
 out = DATA / "speed_dating_clean.csv"
 clean.to_csv(out, index=False)
-print(f"\nGuardado en {out}")
+print(f"\nSaved to {out}")
