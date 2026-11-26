@@ -3,6 +3,7 @@ Cleaning of the Speed Dating dataset -> data/speed_dating_clean.csv
 
 Every date appears twice (A->B and B->A), so we keep only the women's rows
 (gender == 0): each row is one date seen from her side.
+Wave 12 is excluded because participants could say yes to at most half of their dates.
 
 Features (all ratings are 1-10, given during the date):
     w_attr, w_sinc, w_intel, w_fun, w_amb, w_shar
@@ -30,7 +31,10 @@ DATA = Path(__file__).parent / "data"
 RATINGS = ["attr", "sinc", "intel", "fun", "amb", "shar"]
 
 df = pd.read_csv(DATA / "Speed Dating Data.csv", encoding="latin1")
-women = df[df["gender"] == 0]
+women = df.loc[df["gender"].eq(0)]
+wave_12 = women["wave"].eq(12)
+print(f"Wave 12 excluded: {wave_12.sum()} dates before dropping missing values")
+women = women.loc[~wave_12]
 
 clean = pd.DataFrame(index=women.index)
 for r in RATINGS:
